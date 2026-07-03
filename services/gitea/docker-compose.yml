@@ -1,0 +1,95 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from.
+name: homelab-gitea
+include:
+  - ../../networks/docker-compose.networks.yml
+
+services:
+  gitea:
+    image: gitea/gitea:1.22.3
+    container_name: gitea
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__database__PATH: /data/gitea/gitea.db
+      GITEA__server__ROOT_URL: ${GITEA_ROOT_URL}
+      GITEA__server__SSH_DISABLE: "true" # HTTPS-over-tunnel only; see README
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+    volumes:
+      - gitea-data:/data
+    ports:
+      - "127.0.0.1:3000:3000" # local-only; public access is via cloudflared below
+    networks:
+      - net_gitea
+      - net_gitea_ci
+      - net_vault_clients
+    logging: &loki-logging
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  gitea-init:
+    image: gitea/gitea:1.22.3
+    container_name: gitea-init
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/scripts/bootstrap-admin.sh"]
+    environment:
+      GITEA_ADMIN_USERNAME: ${GITEA_ADMIN_USERNAME}
+      GITEA_ADMIN_PASSWORD: ${GITEA_ADMIN_PASSWORD}
+      GITEA_ADMIN_EMAIL: ${GITEA_ADMIN_EMAIL}
+    volumes:
+      - gitea-data:/data
+      - ./scripts/bootstrap-admin.sh:/scripts/bootstrap-admin.sh:ro
+    depends_on:
+      gitea:
+        condition: service_healthy
+    networks:
+      - net_gitea
+    logging: *loki-logging
+
+  gitea-tunnel:
+    image: cloudflare/cloudflared:2024.10.1
+    container_name: gitea-tunnel
+    profiles: ["tunnel"] # opt-in: `docker compose --profile tunnel up`; see docs/05-local-only-testing.md
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${GITEA_TUNNEL_TOKEN}
+    networks:
+      - net_gitea
+    depends_on:
+      - gitea
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+volumes:
+  gitea-data:

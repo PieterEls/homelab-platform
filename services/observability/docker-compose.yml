@@ -1,0 +1,129 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from.
+name: homelab-observability
+include:
+  - ../../networks/docker-compose.networks.yml
+
+services:
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: loki
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - ./loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki-data:/loki
+    ports:
+      # Must be reachable from the HOST network namespace, not just other
+      # containers: the Loki Docker logging driver runs inside dockerd
+      # itself (see scripts/install-loki-docker-driver.sh) and pushes logs
+      # to this URL directly, not through net_observability.
+      - "127.0.0.1:3100:3100"
+    networks:
+      - net_observability
+    # Loki keeps the default json-file logging driver rather than shipping
+    # its own stdout to itself — avoids a startup ordering loop between the
+    # driver and the thing the driver depends on.
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+
+  # Pull-based metrics: Prometheus scrapes each service's /metrics endpoint
+  # over net_metrics (see prometheus.yml for the target list and docs/01
+  # for the network design). Grafana queries it over net_observability.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prometheus
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090" # local-only, handy for debugging queries
+    networks:
+      - net_observability
+      - net_metrics
+    logging: &loki-logging
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: grafana
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana-provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana-provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana-provisioning/alerting:/etc/grafana/provisioning/alerting:ro
+    ports:
+      - "127.0.0.1:3001:3000" # local-only; public access is via cloudflared below
+    networks:
+      - net_observability
+      - net_vault_clients
+    depends_on:
+      - loki
+      - prometheus
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  grafana-tunnel:
+    image: cloudflare/cloudflared:2024.10.1
+    container_name: grafana-tunnel
+    profiles: ["tunnel"] # opt-in: `docker compose --profile tunnel up`; see docs/05-local-only-testing.md
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${GRAFANA_TUNNEL_TOKEN}
+    networks:
+      - net_observability
+    depends_on:
+      - grafana
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+volumes:
+  loki-data:
+  grafana-data:
+  prometheus-data:

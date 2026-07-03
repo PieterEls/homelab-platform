@@ -1,0 +1,43 @@
+# Provisioned alert rules (Grafana unified alerting). One rule to start:
+# any target Prometheus is configured to scrape (services/observability/
+# prometheus.yml) that stays unreachable for 2 minutes fires "Service
+# scrape target down". Alerts route to Grafana's default contact point —
+# see the observability README for wiring a real notifier (webhook/email).
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: availability
+    folder: Homelab
+    interval: 1m
+    rules:
+      - uid: scrape-target-down
+        title: Service scrape target down
+        condition: down
+        for: 2m
+        noDataState: Alerting
+        execErrState: Alerting
+        annotations:
+          summary: "{{ $labels.service }} has been unreachable by Prometheus for 2+ minutes"
+        labels:
+          severity: critical
+        data:
+          - refId: up
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: up
+              expr: min by (service) (up{job="service-metrics"})
+              instant: true
+          - refId: down
+            datasourceUid: "__expr__"
+            model:
+              refId: down
+              type: threshold
+              expression: up
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]

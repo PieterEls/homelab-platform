@@ -1,0 +1,81 @@
+name: ci-cd
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  # Gitea's built-in container registry, addressed as localhost:3000 because
+  # image pushes are executed by the HOST Docker daemon (reached via
+  # act-runner-docker-proxy), and the daemon can reach Gitea's published
+  # 127.0.0.1:3000 port — plain-HTTP is allowed by Docker for localhost
+  # registries without any insecure-registry configuration.
+  IMAGE: localhost:3000/${{ github.repository }}:${{ github.sha }}
+
+jobs:
+  build-test-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        run: cargo test --release
+
+      # Fails the build on dependencies with known RustSec advisories.
+      # Prebuilt binary instead of `cargo install cargo-audit`, which would
+      # compile ~200 crates on every run.
+      - name: Audit dependencies (RustSec)
+        run: |
+          VERSION=v0.22.2
+          ARCH=$(uname -m)   # x86_64 or aarch64 — both ship linux-gnu builds
+          curl -sSfL "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2F${VERSION}/cargo-audit-${ARCH}-unknown-linux-gnu-${VERSION}.tgz" \
+            | tar xz --strip-components=1
+          ./cargo-audit audit
+
+      # `docker` talks to the host daemon through act-runner-docker-proxy
+      # (DOCKER_HOST is injected into every job automatically — see
+      # services/act-runner/config.yaml and docs/00 rule 8). Building via
+      # compose (not a bare `docker build`, whose buildx driver writes only
+      # to the build cache) tags the image with the SHA-addressed registry
+      # path from IMAGE above.
+      - name: Build image (tagged with commit SHA)
+        env:
+          SERVICE_TEMPLATE_IMAGE: ${{ env.IMAGE }}
+        run: docker compose build
+
+      # Fails the build on HIGH/CRITICAL vulnerabilities with an available
+      # fix. Runs against the freshly built image via the same daemon.
+      - name: Scan image (trivy)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b ./trivy-bin
+          ./trivy-bin/trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "$IMAGE"
+
+      # Everything below runs only for pushes to main — pull requests stop
+      # here, giving a PR its test/audit/scan verdict without deploying.
+      # REGISTRY_TOKEN is a Gitea personal access token with write:package
+      # scope, stored as an Actions secret (see docs/08-dev-workflow.md).
+      - name: Push image to Gitea registry
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.REGISTRY_TOKEN }}" \
+            | docker login localhost:3000 -u "${{ github.repository_owner }}" --password-stdin
+          docker push "$IMAGE"
+
+      # Deploys the exact image that was tested and scanned, by SHA — never
+      # a mutable :latest. Rollback = rerun this command with an older SHA
+      # (see docs/04-new-service-guide.md, "Rolling back").
+      # SERVICE_TEMPLATE_VAULT_TOKEN comes from a Gitea Actions secret, not
+      # a local .env file: CI checks out a fresh clone that never contains
+      # the gitignored .env, so compose would otherwise silently resolve it
+      # to empty and deploy a container with no Vault config.
+      - name: Deploy
+        if: github.event_name == 'push'
+        env:
+          SERVICE_TEMPLATE_IMAGE: ${{ env.IMAGE }}
+          SERVICE_TEMPLATE_VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: docker compose up -d --no-build

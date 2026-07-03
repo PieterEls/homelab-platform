@@ -1,0 +1,119 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from.
+name: homelab-portainer
+include:
+  - ../../networks/docker-compose.networks.yml
+
+services:
+  # The only container in this stack that mounts /var/run/docker.sock on
+  # Portainer's behalf. act_runner has its OWN separate proxy instance
+  # (services/act-runner/docker-compose.yml) rather than sharing this one —
+  # its jobs need EXEC (see that file's comment for why), and Portainer
+  # never should have that capability, so they're deliberately not the same
+  # proxy. See docs/00-docker-install-and-hardening.md, rule 8. Read-only
+  # mount is sufficient because the proxy only ever issues GET/POST over
+  # its own API, never opens the socket for writes itself.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.1.1
+    container_name: docker-socket-proxy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+      - /var/lib/haproxy
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      INFO: 1
+      SYSTEM: 1
+      POST: 1
+      # Everything below is explicitly denied — Portainer's own UI never
+      # needs them, and they'd widen the blast radius of a compromised
+      # Portainer. Notably EXEC stays off here — container console access
+      # from the Portainer UI won't work, which is the accepted trade-off
+      # for keeping this proxy's permissions minimal (act_runner's separate
+      # proxy is where EXEC is actually needed).
+      EXEC: 0
+      BUILD: 0
+      SWARM: 0
+      SERVICES: 0
+      NODES: 0
+      SECRETS: 0
+      CONFIGS: 0
+      PLUGINS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - net_docker_proxy
+    logging: &loki-logging
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+  portainer:
+    image: portainer/portainer-ce:2.21.4
+    container_name: portainer
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["-H", "tcp://docker-socket-proxy:2375"]
+    volumes:
+      - portainer-data:/data
+    ports:
+      - "127.0.0.1:9000:9000" # local-only; public access is via cloudflared below
+    networks:
+      - net_docker_proxy
+      - net_portainer
+      - net_vault_clients
+    depends_on:
+      - docker-socket-proxy
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+    # No container-internal healthcheck: portainer-ce's image ships neither a
+    # shell nor wget/curl, so `test: [CMD, ...]` can't exec anything. Nothing
+    # else in this stack depends on Portainer being healthy (unlike Gitea,
+    # which gates gitea-init) — scripts/healthcheck-all.sh checks it from the
+    # host instead.
+
+  portainer-tunnel:
+    image: cloudflare/cloudflared:2024.10.1
+    container_name: portainer-tunnel
+    profiles: ["tunnel"] # opt-in: `docker compose --profile tunnel up`; see docs/05-local-only-testing.md
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${PORTAINER_TUNNEL_TOKEN}
+    networks:
+      - net_portainer
+    depends_on:
+      - portainer
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+volumes:
+  portainer-data:

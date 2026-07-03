@@ -1,0 +1,27 @@
+secrets/
+*.env
+!*.env.example
+
+# Data volumes if ever bind-mounted locally
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Rust build artifacts (Cargo.lock IS committed for the binary template —
+# only the target/ output directory is excluded)
+target/
+
+# Backups made by scripts/backup-all.sh — full copies of every volume plus
+# the secrets/ directory; must never be committed.
+backups/
+
+# Services forked from the template (scripts/new-service-from-template.sh)
+# are NOT tracked here — once pushed to Gitea, that repo is their canonical
+# home and CI deploys from it; a copy committed here would silently drift.
+# Only the template itself and the platform services belong in this repo.
+# List each forked service explicitly so nothing is ignored by surprise:
+services/rust-demo-service/
+
+# OS cruft
+.DS_Store

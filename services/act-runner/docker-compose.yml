@@ -1,0 +1,115 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from.
+name: homelab-act-runner
+include:
+  - ../../networks/docker-compose.networks.yml
+
+services:
+  # CI jobs need to build and deploy Docker images. Rather than a privileged
+  # Docker-in-Docker engine (which can't resolve service hostnames like
+  # `vault` or reach `localhost:3100` for logging, since it's a fully
+  # separate nested daemon), act_runner talks to the host Docker API through
+  # its own dedicated socket proxy instance below — see
+  # docs/00-docker-install-and-hardening.md, rule 8. This avoids ever running
+  # a privileged container.
+  #
+  # This is a SEPARATE proxy instance from services/portainer's
+  # docker-socket-proxy, not a shared one, specifically because act_runner
+  # needs EXEC and Portainer must not have it. act_runner's whole
+  # step-execution model is exec'ing each workflow step (checkout, cargo
+  # test, docker build, ...) into a single per-job container — confirmed by
+  # watching this proxy's own access log: with EXEC=0, job containers were
+  # created fine, but every `POST /exec/{id}/start` came back 403 and the
+  # job failed within ~250ms with no clear error surfaced anywhere. There is
+  # no way to run a Gitea-Actions-style runner without it — this is how
+  # every `act`-based runner (and GitHub's own runners) work. Giving EXEC to
+  # a second, isolated proxy that only act_runner can reach keeps that
+  # capability scoped to the one consumer that actually needs it, instead of
+  # widening Portainer's proxy (which doesn't) to match.
+  act-runner-docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.1.1
+    container_name: act-runner-docker-proxy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+      - /var/lib/haproxy
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      INFO: 1
+      SYSTEM: 1
+      POST: 1
+      BUILD: 1 # so CI jobs can `docker build` the service image being deployed
+      EXEC: 1  # required — see comment above
+      AUTH: 1  # `docker login` validates registry credentials via the daemon's
+               # /auth endpoint; without this, pushing to Gitea's registry
+               # fails with HAProxy's bare "403 Forbidden" from this proxy
+      # Still denied — act_runner's jobs never need these, and they'd widen
+      # the blast radius of a compromised job container beyond "control
+      # containers/images/networks/volumes on the host."
+      SWARM: 0
+      SERVICES: 0
+      NODES: 0
+      SECRETS: 0
+      CONFIGS: 0
+      PLUGINS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - net_act_runner_proxy
+      # Also on net_gitea_ci: act_runner's ephemeral job containers land on
+      # net_gitea_ci (see config.yaml's container.network), not
+      # net_act_runner_proxy — act_runner's own config only supports one
+      # network for job containers, so this proxy has to be reachable from
+      # whichever one that is for `docker build`/`docker compose` steps to
+      # work inside jobs (see config.yaml's runner.envs.DOCKER_HOST).
+      - net_gitea_ci
+    logging: &loki-logging
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+  act_runner:
+    image: gitea/act_runner:0.2.11
+    container_name: act_runner
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DOCKER_HOST: tcp://act-runner-docker-proxy:2375
+      GITEA_INSTANCE_URL: http://gitea:3000
+      GITEA_RUNNER_REGISTRATION_TOKEN_FILE: /run/secrets/runner_token
+      GITEA_RUNNER_NAME: ${ACT_RUNNER_NAME:-local-runner}
+      CONFIG_FILE: /etc/act_runner/config.yaml
+    volumes:
+      - act-runner-data:/data
+      - ../../secrets/act-runner-token.txt:/run/secrets/runner_token:ro
+      - ./config.yaml:/etc/act_runner/config.yaml:ro
+    networks:
+      - net_gitea_ci
+      - net_act_runner_proxy
+      - net_vault_clients
+    depends_on:
+      - act-runner-docker-proxy
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+
+volumes:
+  act-runner-data:

@@ -1,0 +1,81 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from — a
+# drifting project name is exactly what causes the vault-data volume to
+# silently fork into two, one initialized and one not (see
+# docs/02-vault-autounseal-design.md).
+name: homelab-vault
+include:
+  - ../../networks/docker-compose.networks.yml
+
+services:
+  vault:
+    image: hashicorp/vault:1.17.6
+    container_name: vault
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/scripts/entrypoint-wrapper.sh"]
+    volumes:
+      - vault-data:/vault/data
+      - ./vault-config.hcl:/vault/config/vault-config.hcl:ro
+      - ./scripts/entrypoint-wrapper.sh:/scripts/entrypoint-wrapper.sh:ro
+      # Gitignored — holds the single unseal key + root token this
+      # entrypoint generates on first boot. See docs/02-vault-autounseal-design.md.
+      - ../../secrets/vault:/vault/keys
+    ports:
+      - "127.0.0.1:8200:8200" # local-only; public access is via cloudflared below
+    networks:
+      - net_vault
+      - net_vault_clients
+    logging:
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8200/v1/sys/health?standbyok=true"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  vault-tunnel:
+    image: cloudflare/cloudflared:2024.10.1
+    container_name: vault-tunnel
+    profiles: ["tunnel"] # opt-in: `docker compose --profile tunnel up`; see docs/05-local-only-testing.md
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${VAULT_TUNNEL_TOKEN}
+    networks:
+      - net_vault
+    depends_on:
+      - vault
+    logging:
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+volumes:
+  vault-data:

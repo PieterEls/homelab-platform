@@ -1,0 +1,98 @@
+# Pinned so the project (and therefore volume/network names) is stable
+# regardless of which directory you invoke `docker compose` from. Gets
+# renamed automatically by scripts/new-service-from-template.sh when forked.
+#
+# Deliberately self-contained: no `include:` reaching into the platform
+# repo's networks/docker-compose.networks.yml. Once forked and pushed to
+# its own Gitea repo, this file is all that ships with it — CI/CD checks
+# out and deploys just this repo, which has no access to the platform
+# repo's files at all. Confirmed the hard way: the first attempt at this
+# had the include: line, and the deploy step failed with "open
+# /workspace/networks/docker-compose.networks.yml: no such file or
+# directory" the moment it ran from the service's own standalone checkout.
+name: homelab-service-template
+
+services:
+  app:
+    build: .
+    # CI overrides this with the Gitea-registry path tagged by commit SHA
+    # (see .gitea/workflows/ci.yml), which is what makes rollback possible:
+    # every deploy is an immutable, addressable image. Unset (local dev),
+    # it falls back to a plain local tag.
+    image: ${SERVICE_TEMPLATE_IMAGE:-service-template:latest}
+    container_name: service-template
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PORT: "8080"
+      DATABASE_PATH: /data/app.db
+      VAULT_ADDR: http://vault:8200
+      VAULT_SECRET_PATH: secret/data/service-template
+      VAULT_TOKEN: ${SERVICE_TEMPLATE_VAULT_TOKEN:-}
+    volumes:
+      - service-template-data:/data
+    ports:
+      - "127.0.0.1:8080:8080" # local-only; public access is via the tunnel below. Change the host port if running several forked services locally at once.
+    networks:
+      - net_svc_template
+      - net_vault_clients
+      - net_metrics # Prometheus scrapes /metrics over this — see docs/01
+    logging: &loki-logging
+      driver: loki
+      options:
+        loki-url: "http://localhost:3100/loki/api/v1/push"
+        loki-external-labels: "service={{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 4m
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  tunnel:
+    image: cloudflare/cloudflared:2024.10.1
+    container_name: service-template-tunnel
+    profiles: ["tunnel"] # opt-in: `docker compose --profile tunnel up`; see docs/05-local-only-testing.md
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${SERVICE_TEMPLATE_TUNNEL_TOKEN}
+    networks:
+      - net_svc_template
+    depends_on:
+      - app
+    logging: *loki-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
+volumes:
+  service-template-data:
+
+networks:
+  # Both declared directly here rather than via `include:` — see the note
+  # at the top of this file for why. net_svc_template gets renamed
+  # automatically by scripts/new-service-from-template.sh; net_vault_clients
+  # is the platform's fixed shared network name and stays as-is. Both are
+  # still created by scripts/bootstrap-networks.sh on the platform host —
+  # add net_svc_<name> there for every service forked from this template.
+  net_svc_template:
+    external: true
+  net_vault_clients:
+    external: true
+  net_metrics:
+    external: true

@@ -1,0 +1,23 @@
+# Minimal act_runner config — only overriding what actually needs to
+# differ from the defaults (see `docker exec act_runner act_runner
+# generate-config` for the full set of options and their defaults).
+runner:
+  # Applied to every job automatically, so individual workflows (including
+  # every service forked from the template) don't each have to remember to
+  # set this themselves to run `docker build`/`docker compose` steps.
+  # act-runner-docker-proxy is additionally joined to net_gitea_ci (see
+  # that service's docker-compose.yml) specifically so job containers can
+  # reach it here — confirmed necessary by hitting "failed to connect to
+  # the docker API at unix:///var/run/docker.sock" before adding this (the
+  # job container has no local socket at all; it must go through the proxy
+  # over the network, same as the runner daemon itself does).
+  envs:
+    DOCKER_HOST: tcp://act-runner-docker-proxy:2375
+
+container:
+  # Job containers must be able to resolve `gitea` to clone/push, which
+  # requires them to be on the same network gitea itself is on. Without
+  # this, act_runner creates a fresh, isolated network per job by default,
+  # and every job fails at `git fetch` with "Could not resolve host: gitea"
+  # — confirmed by hitting exactly that failure before adding this.
+  network: net_gitea_ci

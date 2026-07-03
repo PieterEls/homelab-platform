@@ -1,0 +1,31 @@
+# Reference only — these networks are created by scripts/bootstrap-networks.sh
+# as external Docker networks (docker network create ...), not by `docker
+# compose up`. Every service compose file declares them with `external: true`
+# so a single service can be started in isolation without bringing up the
+# whole stack. This file documents the exact set of *shared* networks (used
+# by more than one service) that must exist; keep it in sync with
+# docs/01-network-topology.md.
+#
+# Per-service networks (net_svc_<name>) are NOT here — each is declared
+# directly in that service's own docker-compose.yml instead, so
+# scripts/new-service-from-template.sh can rename it by simple text
+# substitution without also having to edit this shared file.
+networks:
+  net_gitea:
+    external: true
+  net_gitea_ci:
+    external: true
+  net_portainer:
+    external: true
+  net_docker_proxy:
+    external: true
+  net_act_runner_proxy:
+    external: true
+  net_observability:
+    external: true
+  net_metrics:
+    external: true
+  net_vault:
+    external: true
+  net_vault_clients:
+    external: true

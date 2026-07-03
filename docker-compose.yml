@@ -1,0 +1,24 @@
+# Root composer. Brings up the full stack once every phase has been built.
+# During development, bring up one service at a time instead:
+#   docker compose -f services/gitea/docker-compose.yml up -d
+#
+# Prerequisite: ./scripts/bootstrap-networks.sh (creates the external
+# networks every service file below references).
+#
+# WARNING: this file resolves to project "homelab-platform", a DIFFERENT
+# Compose project than the individual `name: homelab-<service>` pins in
+# each services/<name>/docker-compose.yml. The two are not interchangeable
+# for the same running service — each creates its own separate volumes.
+# Pick one style and stick with it for a given service; don't bring
+# something up via this root file and later restart just that one service
+# via its own -f flag (or vice versa), or you'll end up with two divergent
+# copies of its data. docs/05-local-only-testing.md uses the per-service
+# style throughout; this file is for bringing everything up together once
+# you're past initial per-service setup and verification.
+name: homelab-platform
+include:
+  - services/gitea/docker-compose.yml
+  - services/act-runner/docker-compose.yml
+  - services/portainer/docker-compose.yml
+  - services/observability/docker-compose.yml
+  - services/vault/docker-compose.yml

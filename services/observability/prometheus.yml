@@ -1,0 +1,26 @@
+# Prometheus scrape configuration. Metrics are PULLED: Prometheus reaches
+# each service over net_metrics (see docs/01-network-topology.md), unlike
+# logs, which every container pushes out via the Loki logging driver.
+#
+# When you fork a new service from the template, add it to the
+# service-metrics job below (one target per service) — same "register it
+# in one place" ritual as scripts/bootstrap-networks.sh. Targets listed
+# here are alerted on when down (see grafana-provisioning/alerting), so
+# only list services that are actually deployed.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: service-metrics
+    static_configs:
+      - targets: ["rust-demo-service:8080"]
+        labels:
+          service: rust-demo-service
+      # - targets: ["<your-new-service>:8080"]
+      #   labels:
+      #     service: <your-new-service>
