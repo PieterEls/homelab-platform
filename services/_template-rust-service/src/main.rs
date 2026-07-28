@@ -19,9 +19,16 @@ struct NewItem {
 
 #[tokio::main]
 async fn main() {
+    // Default to info, not EnvFilter's own default of error-only: with no
+    // RUST_LOG set, `from_default_env()` silently drops every info! below,
+    // so a deployed service ships zero application logs to Loki and looks
+    // healthy-but-mute in Grafana. RUST_LOG still overrides this when set
+    // (including via a Vault key — vault-bootstrap.sh exports each one).
     tracing_subscriber::fmt()
         .json()
-        .with_env_filter(EnvFilter::from_default_env())
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
 
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "/data/app.db".to_string());

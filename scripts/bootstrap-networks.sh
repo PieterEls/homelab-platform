@@ -14,7 +14,10 @@ NETWORKS=(
   net_vault
   net_vault_clients
   net_svc_template
-  net_svc_rust-demo-service
+  # Add one net_svc_<name> line per service you fork from the template
+  # (docs/04-new-service-guide.md) and re-run this script. Keep forks out of
+  # this list until they exist locally — a network here for a service that
+  # only exists on one machine is dead state in every other clone.
 )
 
 for net in "${NETWORKS[@]}"; do

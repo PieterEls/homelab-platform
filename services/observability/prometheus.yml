@@ -2,11 +2,16 @@
 # each service over net_metrics (see docs/01-network-topology.md), unlike
 # logs, which every container pushes out via the Loki logging driver.
 #
-# When you fork a new service from the template, add it to the
-# service-metrics job below (one target per service) — same "register it
-# in one place" ritual as scripts/bootstrap-networks.sh. Targets listed
-# here are alerted on when down (see grafana-provisioning/alerting), so
-# only list services that are actually deployed.
+# Services forked from the template register themselves by DROPPING A FILE in
+# services/observability/targets/ — that directory is gitignored, so a fork
+# (which is itself gitignored, see .gitignore) never has to edit this tracked
+# file. That matters: a target hardcoded here for a service that only exists
+# on one machine makes scripts/healthcheck-all.sh fail and fires Grafana's
+# scrape-target-down alert on every OTHER clone of this repo. See
+# docs/04-new-service-guide.md for the one file a new fork adds.
+#
+# Prometheus watches that directory and picks up added/changed/removed target
+# files on its own — no restart, no SIGHUP needed.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -17,10 +22,6 @@ scrape_configs:
       - targets: ["localhost:9090"]
 
   - job_name: service-metrics
-    static_configs:
-      - targets: ["rust-demo-service:8080"]
-        labels:
-          service: rust-demo-service
-      # - targets: ["<your-new-service>:8080"]
-      #   labels:
-      #     service: <your-new-service>
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
