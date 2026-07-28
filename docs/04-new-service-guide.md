@@ -18,7 +18,18 @@ the Cargo package (`name = "demo"`), every container/image/volume name
 (`secret/data/service-template` → `secret/data/demo`), and the env var prefix
 (`SERVICE_TEMPLATE_*` → `DEMO_*`).
 
-## 2. Register its network and metrics target
+## 2. Keep it out of this repo's git history
+
+Forks live in their own Gitea repo, not here (see the note in
+`.gitignore`). Add the new one before your next `git add`, or a copy of it
+gets committed to the platform repo and silently drifts from the version
+CI actually deploys:
+
+```bash
+echo 'services/demo/' >> .gitignore
+```
+
+## 3. Register its network and metrics target
 
 Add `net_svc_demo` to the `NETWORKS` array in
 `scripts/bootstrap-networks.sh`, then re-run it:
@@ -27,22 +38,37 @@ Add `net_svc_demo` to the `NETWORKS` array in
 ./scripts/bootstrap-networks.sh
 ```
 
-Then register it for scraping in
-`services/observability/prometheus.yml` (two lines under the
-`service-metrics` job — target `demo:8080` with a `service: demo` label)
-and `docker compose -f services/observability/docker-compose.yml restart
-prometheus`. That one registration buys the metrics half of observability:
-golden-signal panels on the provisioned **Service Overview** dashboard and
-the scrape-target-down alert. Logs need nothing — the template's compose
-file already ships them to Loki.
+Then register it for scraping by dropping one file in
+`services/observability/targets/` — that directory is gitignored, so your
+fork never edits the tracked `prometheus.yml`:
 
-## 3. Create its Cloudflare Tunnel
+```bash
+cp services/observability/targets/example-service.yml.example \
+   services/observability/targets/demo.yml
+# then replace <your-service> with demo in that file
+```
+
+No restart needed: Prometheus watches that directory and picks the file up
+on its own. Confirm with
+`curl -s localhost:9090/api/v1/targets | grep demo`.
+
+That one registration buys the metrics half of observability: golden-signal
+panels on the provisioned **Service Overview** dashboard and the
+scrape-target-down alert. Logs need nothing — the template's compose file
+already ships them to Loki.
+
+> Register a service **only on the machine it actually runs on**. A target
+> committed to the tracked config for a fork that exists nowhere else makes
+> `scripts/healthcheck-all.sh` fail and fires the scrape-target-down alert
+> in every other clone of this repo.
+
+## 4. Create its Cloudflare Tunnel
 
 Follow [03-cloudflare-tunnel-guide.md](03-cloudflare-tunnel-guide.md) for
 `demo`, pointing the ingress rule at the fixed local port this service
 listens on. Put the resulting token in `services/demo/.env` as `DEMO_TUNNEL_TOKEN`.
 
-## 4. Give it a Vault secret + scoped token
+## 5. Give it a Vault secret + scoped token
 
 ```bash
 # Write its config (any keys the app needs) as a KV v2 secret:
@@ -82,7 +108,7 @@ curl -X PUT "http://localhost:3000/api/v1/repos/<you>/demo/actions/secrets/VAULT
   -d '{"data":"<the token from vault token create above>"}'
 ```
 
-## 5. Push it to Gitea and let CI/CD take over
+## 6. Push it to Gitea and let CI/CD take over
 
 ```bash
 # In services/demo:
@@ -103,7 +129,7 @@ requests run everything except the push + deploy. Also set the
 [08-dev-workflow.md](08-dev-workflow.md) covers both, plus **rolling back**
 to any previously deployed SHA.
 
-## 6. Verify
+## 7. Verify
 
 ```bash
 curl -fsS http://localhost:8080/healthz   # if running the compose file directly for a quick check

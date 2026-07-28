@@ -46,6 +46,10 @@ services:
       - --storage.tsdb.retention.time=15d
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # File-based service discovery for services forked from the template.
+      # Gitignored contents (see .gitignore) so each machine's own forks stay
+      # local instead of being hardcoded into the tracked prometheus.yml.
+      - ./targets:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090" # local-only, handy for debugging queries

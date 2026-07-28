@@ -1,0 +1,7 @@
+# This directory is bind-mounted into Prometheus at /etc/prometheus/targets
+# and read by the `service-metrics` job via file_sd_configs. It must exist in
+# a fresh clone even when empty — otherwise Docker creates it for the bind
+# mount (root-owned on native Linux), and Prometheus logs a discovery error.
+#
+# Its *.yml contents are gitignored: each machine registers its own forked
+# services here. See example-service.yml.example and docs/04-new-service-guide.md.
