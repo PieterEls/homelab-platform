@@ -17,7 +17,13 @@ secrets/vault-seed.env  --(vault-seed-secrets.sh)-->  Vault (secret/<service>)
 
 ```bash
 ./scripts/bootstrap-networks.sh
-docker compose -f services/vault/docker-compose.yml up -d   # Vault first
+# Required before ANY service starts: every compose file in this repo sets
+# `logging: driver: loki`, and a missing driver fails container create with
+# "error looking up logging plugin loki" — including Vault's, below.
+./scripts/install-loki-docker-driver.sh
+
+cp services/vault/vault.env.example services/vault/.env   # Vault's own env
+docker compose -f services/vault/docker-compose.yml up -d # Vault first
 
 cp vault-seed.env.example secrets/vault-seed.env
 # edit secrets/vault-seed.env with real values
@@ -84,3 +90,8 @@ Tunnel tokens from [03-cloudflare-tunnel-guide.md](03-cloudflare-tunnel-guide.md
 go into `secrets/vault-seed.env` alongside everything else (e.g.
 `GITEA_TUNNEL_TOKEN=`), not directly into `services/gitea/.env` — re-run
 `vault-seed-secrets.sh` + `vault-sync-env.sh` after adding one.
+
+**Vault's own tunnel token is the one exception.** It stays in
+`services/vault/.env` as `VAULT_TUNNEL_TOKEN`, because Vault can't read its
+own tunnel token out of itself before it's up. It is deliberately absent
+from `vault-seed.env.example`, and neither Vault script touches it.

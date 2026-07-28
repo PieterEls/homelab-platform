@@ -1,4 +1,11 @@
-secrets/
+# Ignore the CONTENTS of secrets/, but keep the directory itself tracked via
+# .gitkeep: the documented first step is `cp vault-seed.env.example
+# secrets/vault-seed.env`, which fails outright ("No such file or directory")
+# in a fresh clone if the directory doesn't exist yet. Relying on Docker to
+# create it as a bind-mount side effect is worse — on native Linux it lands
+# root-owned and the copy then fails with Permission denied instead.
+secrets/*
+!secrets/.gitkeep
 *.env
 !*.env.example
 
@@ -15,6 +22,16 @@ target/
 # Backups made by scripts/backup-all.sh — full copies of every volume plus
 # the secrets/ directory; must never be committed.
 backups/
+
+# Prometheus file_sd target files for locally forked services (see
+# services/observability/prometheus.yml). Forks are per-machine, so they
+# register here rather than in the tracked prometheus.yml — a target
+# hardcoded there for a service that exists on only one machine breaks
+# healthcheck-all.sh and fires the scrape-target-down alert on every other
+# clone. Only the placeholder and the example are tracked.
+services/observability/targets/*
+!services/observability/targets/.gitkeep
+!services/observability/targets/*.yml.example
 
 # Services forked from the template (scripts/new-service-from-template.sh)
 # are NOT tracked here — once pushed to Gitea, that repo is their canonical

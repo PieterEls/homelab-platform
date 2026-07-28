@@ -70,7 +70,10 @@ Add `--profile tunnel` to each command above (and fill in the
 `*_TUNNEL_TOKEN` values in `secrets/vault-seed.env`, re-running the two
 Vault scripts first — see
 [docs/03-cloudflare-tunnel-guide.md](docs/03-cloudflare-tunnel-guide.md))
-once you're ready for public access.
+once you're ready for public access. Vault's own `VAULT_TUNNEL_TOKEN` is the
+exception: it lives in `services/vault/.env`, since Vault can't source its
+own tunnel token from itself. Starting a `*-tunnel` service with an empty
+token just crash-loops cloudflared, so fill the token in first.
 
 > **Stick to one invocation style per service.** The command above and this
 > repo's root `docker-compose.yml` resolve to *different* Compose projects
