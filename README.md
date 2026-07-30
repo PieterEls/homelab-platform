@@ -4,6 +4,12 @@ A local, Docker-based "everything-as-code" development platform. Push a change,
 get it deployed — with Claude Code as a first-class operator of the stack, not
 just a bystander.
 
+![One change travelling the full loop: Claude Code opens a PR against Gitea, Act
+Runner runs the test/audit/build/scan gates, the service deploys by commit SHA,
+Loki and Prometheus collect its logs and metrics, and Portainer shows the host —
+with Vault at the centre holding every service's
+config.](docs/images/platform-loop.png)
+
 ## What's in here
 
 | Service | Purpose | Docs |
