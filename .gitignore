@@ -42,3 +42,15 @@ services/rust-demo-service/
 
 # OS cruft
 .DS_Store
+
+# AppleDouble sidecar files. macOS writes these alongside the real file to
+# hold metadata (resource forks, extended attributes) when it can't store it
+# natively — which is any non-HFS/APFS volume: exFAT/NTFS drives, SMB shares,
+# USB sticks. They shadow every tracked path (._README.md next to README.md),
+# so they arrive in bulk the moment this repo is copied via such a volume.
+._*
+
+# Windows equivalents, since this repo is worked on from both platforms.
+Thumbs.db
+ehthumbs.db
+desktop.ini
